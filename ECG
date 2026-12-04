@@ -1,0 +1,135 @@
+module ECG(
+    input wire clk,
+    input wire rst_n,
+    
+    output wire cs_n,
+    output wire sclk,
+    output wire mosi,
+    input wire miso,
+    
+    output wire [11:0] rx_data,
+    output wire done,
+    //LPF filter
+    output wire signed [11:0] LPF_data_in,
+    output wire signed [11:0] LPF_data_out,
+    //BPF filter
+    output wire signed [11:0] BPF_data_out,
+    //Derivative
+    output wire signed [23:0] Deriv_data_out,
+    //Moving average
+    output wire signed [23:0] MA_data_out,
+    //downsampling
+    output wire en_250,
+    output reg en_125
+    );
+    assign LPF_data_in = rx_data - 12'd2048;    
+    //start 
+    reg start_pulse;
+    localparam TIMER_MAX = 24'd250_000;
+    reg [23:0] timer_cnt;
+    
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            timer_cnt   <= 24'd0;
+            start_pulse <= 1'b0;
+        end else begin
+            start_pulse <= 1'b0; 
+            
+            if (timer_cnt == TIMER_MAX - 1) begin
+                timer_cnt   <= 24'd0;
+                start_pulse <= 1'b1; 
+            end else begin
+                timer_cnt <= timer_cnt + 1'b1;
+            end
+        end
+    end
+    
+    SPI_TOP SPI(
+        .clk     (clk),
+        .rst_n   (rst_n),
+        .start   (start_pulse),
+        .rx_data (rx_data),
+        .done    (done),
+        .cs_n    (cs_n),
+        .sclk    (sclk),
+        .mosi    (mosi),
+        .miso    (miso)
+        );
+        
+    FIR_LPF #(
+            .IN(12),
+            .OUT(12),
+            .TAP_WIDTH(16),
+            .TAP(9)
+            )    
+        LPF(
+        .clk(clk),
+        .rst_n(rst_n),
+        .en(done),
+        .data_in(LPF_data_in),
+        .data_out(LPF_data_out)
+        );
+        
+        Downsampling Downsamplilg(
+            .clk(clk),
+            .rst_n(rst_n),
+            .en(done),
+            .en_250(en_250)
+            );
+            
+        // 125Hz enable for the AI model
+        reg div2;
+        
+        always @(posedge clk or negedge rst_n) begin
+            if (!rst_n) begin
+                div2   <= 1'b0;
+                en_125 <= 1'b0;
+            end else begin
+                en_125 <= 1'b0;
+                if (en_250) begin
+                    div2 <= ~div2;
+                    if (!div2)
+                        en_125 <= 1'b1;
+                end
+            end
+        end
+     
+    FIR_BPF #(
+        .IN(12),
+        .OUT(12),
+        .TAP_WIDTH(16),
+        .TAP(31)
+        )
+        BPF(
+        .clk(clk),
+        .rst_n(rst_n),
+        .en_250(en_250),
+        .data_in(LPF_data_out),
+        .data_out(BPF_data_out)
+        );            
+        
+    Derivative #(
+        .IN(12),
+        .OUT(24)
+        ) Derivative (
+            .clk(clk),
+            .rst_n(rst_n),
+            .en_250(en_250),
+            .data_in(BPF_data_out),
+            .data_out(Deriv_data_out)
+            );  
+    MAfilter #(
+        .IN(24),
+        .OUT(24),
+        .WIN_SIZE(64)   
+        ) Moving_Average(
+            .clk(clk),
+            .rst_n(rst_n),
+            .en_250(en_250),
+            .data_in(Deriv_data_out),
+            .data_out(MA_data_out)
+            );
+      
+    
+endmodule
+
