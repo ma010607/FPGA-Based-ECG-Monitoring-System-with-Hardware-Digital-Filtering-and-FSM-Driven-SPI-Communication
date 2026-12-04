@@ -1,1 +1,95 @@
+`timescale 1ns / 1ps
 
+module FIR_LPFa #
+    (
+        parameter IN = 12,
+        parameter OUT = 12,
+        parameter TAP_WIDTH = 16,
+        parameter TAP = 11
+    )
+    (
+        input wire clk, rst_n,
+        input wire en,
+        input wire signed [IN-1:0] data_in,
+        output reg signed [OUT-1:0] data_out
+    );
+
+    reg signed [TAP_WIDTH-1:0] taps [0:TAP-1];
+    initial begin
+         taps[0] = 16'h0085;
+         taps[1] = 16'h0219;  
+         taps[2] = 16'h0750;  
+         taps[3] = 16'h0FE9;
+         taps[4] = 16'h1847; 
+         taps[5] = 16'h1BC5;   
+         taps[6] = 16'h1847; 
+         taps[7] = 16'h0FE9;
+         taps[8] = 16'h0750;  
+         taps[9] = 16'h0219;  
+         taps[10] = 16'h0085;  
+    end
+    
+    integer i;
+    reg signed [IN-1:0] delay [0:TAP-1];
+    
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            for (i=0; i<TAP; i=i+1) begin
+                delay[i] <= 12'd0;
+            end
+        end
+        else begin
+            if (en) begin
+                for (i=TAP-1; i>0; i=i-1) begin
+                    delay[i] <= delay[i-1];
+                end
+                delay[0] <= data_in;
+            end
+        end
+    end
+              
+              
+    reg signed [31:0] mult_reg [0:TAP-1];
+    
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            for (i=0; i<TAP; i=i+1) begin
+                mult_reg[i] <= 32'd0;
+            end
+        end
+        else if (en) begin
+            for (i=0; i<TAP; i=i+1) begin
+                mult_reg[i] <= delay[i] * taps[i]; 
+            end
+        end
+    end
+
+    reg signed [31:0] sum1;
+    reg signed [31:0] sum2;
+    reg signed [31:0] sum3;
+    reg signed [31:0] sum4;
+    reg signed [31:0] total_sum;
+    
+    always @(posedge clk or negedge rst_n) begin
+        if(!rst_n) begin
+            sum1 <= 32'd0;
+            sum2 <= 32'd0;
+            sum3 <= 32'd0;
+            sum4 <= 32'd0;
+            total_sum <= 32'd0;
+            data_out <= 12'd0;
+        end 
+        else if(en) begin
+            sum1 <= mult_reg[0] + mult_reg[1] + mult_reg[2];
+            sum2 <= mult_reg[3] + mult_reg[4] + mult_reg[5];
+            sum3 <= mult_reg[6] + mult_reg[7] + mult_reg[8];
+            sum4 <= mult_reg[9] + mult_reg[10];
+            
+
+            total_sum <= sum1 + sum2 + sum3 + sum4;
+            
+            data_out <= total_sum >>> 15;
+        end
+    end
+        
+endmodule
